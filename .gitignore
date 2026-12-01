@@ -1,0 +1,10 @@
+data/
+raw/
+*.parquet
+*.csv
+*.csv.gz
+*.json.gz
+__pycache__/
+.venv/
+.ipynb_checkpoints/
+.DS_Store
