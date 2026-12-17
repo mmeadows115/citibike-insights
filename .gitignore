@@ -8,3 +8,7 @@ __pycache__/
 .venv/
 .ipynb_checkpoints/
 .DS_Store
+node_modules/
+.wrangler/
+.dev.vars
+.env

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Pull station snapshots from Cloudflare R2 into local Parquet for analysis.
+
+    python pipeline/snapshots.py                 # sync every day not yet synced
+    python pipeline/snapshots.py --source DIR    # read a local copy instead of R2
+
+The collector Worker (collector/) writes one CSV per snapshot to R2:
+    station_status/date=YYYY-MM-DD/HHMMSS.csv
+    station_information/date=YYYY-MM-DD.json
+
+This script writes:
+    data/snapshots/date=YYYY-MM-DD/station_status.parquet   one file per UTC day
+    data/snapshots/stations.parquet                          latest station list,
+        including short_name, the id the trip data uses
+
+Finished days are synced once. Today (UTC) is refreshed on every run.
+
+Credentials come from environment variables or a .env file at the repo root
+(see .env.example). Use an R2 API token with read-only access.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import duckdb
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "data" / "snapshots"
+
+STATUS_COLUMNS = {
+    "snapshot_ts": "BIGINT",
+    "station_id": "VARCHAR",
+    "num_bikes_available": "INTEGER",
+    "num_ebikes_available": "INTEGER",
+    "num_bikes_disabled": "INTEGER",
+    "num_docks_available": "INTEGER",
+    "num_docks_disabled": "INTEGER",
+    "is_installed": "INTEGER",
+    "is_renting": "INTEGER",
+    "is_returning": "INTEGER",
+    "last_reported": "BIGINT",
+}
+
+
+def load_env() -> None:
+    """Read KEY=VALUE lines from .env into os.environ (without overriding)."""
+    env_file = ROOT / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+def connect_r2(con: duckdb.DuckDBPyConnection) -> str:
+    load_env()
+    missing = [k for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+               if not os.environ.get(k)]
+    if missing:
+        sys.exit(f"Missing {', '.join(missing)}. Copy .env.example to .env and fill it in.")
+    con.execute("INSTALL httpfs; LOAD httpfs;")
+    con.execute(f"""
+        CREATE SECRET r2 (
+            TYPE r2,
+            KEY_ID '{os.environ["R2_ACCESS_KEY_ID"]}',
+            SECRET '{os.environ["R2_SECRET_ACCESS_KEY"]}',
+            ACCOUNT_ID '{os.environ["R2_ACCOUNT_ID"]}'
+        )
+    """)
+    return f"r2://{os.environ.get('R2_BUCKET', 'citibike-snapshots')}"
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--source", help="local folder laid out like the bucket (skips R2)")
+    args = p.parse_args()
+
+    con = duckdb.connect()
+    base = str(Path(args.source).resolve()) if args.source else connect_r2(con)
+
+    files = [r[0] for r in con.execute(
+        f"SELECT file FROM glob('{base}/station_status/date=*/*.csv')").fetchall()]
+    days: dict[str, list[str]] = {}
+    for f in files:
+        day = f.split("date=")[1][:10]
+        days.setdefault(day, []).append(f)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    print(f"{len(files):,} snapshots across {len(days)} day(s) in {base}")
+
+    for day in sorted(days):
+        out = OUT_DIR / f"date={day}" / "station_status.parquet"
+        if out.exists() and day < today:
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        partial = out.with_suffix(".parquet.partial")
+        con.execute(f"""
+            COPY (
+                SELECT DISTINCT * FROM read_csv(?, header = true, columns = {STATUS_COLUMNS!r})
+                ORDER BY snapshot_ts, station_id
+            ) TO '{partial}' (FORMAT parquet, COMPRESSION zstd)
+        """, [days[day]])
+        partial.rename(out)
+        n = con.execute(f"SELECT count(DISTINCT snapshot_ts) FROM '{out}'").fetchone()[0]
+        print(f"  {day}: {n} snapshots -> {out.relative_to(ROOT)}")
+
+    info = sorted(r[0] for r in con.execute(
+        f"SELECT file FROM glob('{base}/station_information/date=*.json')").fetchall())
+    if info:
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        con.execute(f"""
+            COPY (
+                SELECT s.station_id, s.short_name, s.name, s.lat, s.lon, s.capacity, s.region_id
+                FROM (SELECT unnest(data.stations) AS s FROM read_json(?, maximum_object_size = 67108864))
+            ) TO '{OUT_DIR / "stations.parquet"}' (FORMAT parquet)
+        """, [info[-1]])
+        print(f"  station list from {info[-1].rsplit('/', 1)[-1]} -> data/snapshots/stations.parquet")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

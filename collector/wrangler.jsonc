@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "citibike-collector",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+
+  // No public URL: this Worker only runs on its schedule.
+  "workers_dev": false,
+
+  // Every 5 minutes (UTC). The free plan allows 5 cron triggers per account.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "r2_buckets": [{ "binding": "SNAPSHOTS", "bucket_name": "citibike-snapshots" }],
+
+  // Keeps run logs (including CPU time) in the Cloudflare dashboard.
+  "observability": { "enabled": true }
+}
