@@ -120,7 +120,39 @@ def main() -> int:
             ) TO '{OUT_DIR / "stations.parquet"}' (FORMAT parquet)
         """, [info[-1]])
         print(f"  station list from {info[-1].rsplit('/', 1)[-1]} -> data/snapshots/stations.parquet")
+
+    report_gaps(con)
     return 0
+
+
+def report_gaps(con: duckdb.DuckDBPyConnection) -> None:
+    """Flag missed collector runs: consecutive snapshots more than 9 minutes apart.
+
+    Runs are every 5 minutes and the feed refreshes about every minute, so
+    normal gaps are 4–6 minutes. A run that fails (for example by going over
+    the free plan's 10 ms CPU limit) shows up here as a ~10-minute gap.
+    """
+    files = OUT_DIR / "date=*" / "station_status.parquet"
+    if not list(OUT_DIR.glob("date=*/station_status.parquet")):
+        return
+    rows = con.execute(f"""
+        WITH snaps AS (
+            SELECT DISTINCT snapshot_ts FROM read_parquet('{files}')
+        ), gaps AS (
+            SELECT snapshot_ts,
+                   snapshot_ts - lag(snapshot_ts) OVER (ORDER BY snapshot_ts) AS gap_s
+            FROM snaps
+        )
+        SELECT strftime(to_timestamp(snapshot_ts) AT TIME ZONE 'UTC', '%Y-%m-%d') AS day,
+               count(*) AS snapshots,
+               coalesce(max(gap_s), 0) / 60 AS longest_gap_min,
+               count(*) FILTER (WHERE gap_s > 540) AS missed
+        FROM gaps GROUP BY 1 ORDER BY 1
+    """).fetchall()
+    print("\nCoverage (UTC days; a full day has 288 snapshots):")
+    for day, n, longest, missed in rows:
+        flag = f"  ⚠ {missed} gap(s) over 9 min" if missed else ""
+        print(f"  {day}: {n:>3} snapshots, longest gap {longest:4.1f} min{flag}")
 
 
 if __name__ == "__main__":
