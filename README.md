@@ -4,23 +4,45 @@ Analyzing Citi Bike usage patterns to help riders find a bike, or an open dock, 
 
 ## Status
 
-**Step 1: collecting station snapshots.** A scheduled GitHub Action records live availability for every station about every 10 minutes.
+1. **Collecting station snapshots.** A Cloudflare Worker records live availability for every station every 5 minutes (see below).
+2. **Exploring trip history** (in progress). Pipeline and first analysis below.
+
+## Setup
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+## Analysis pipeline
+
+| step | command | output |
+|---|---|---|
+| Trip history → Parquet | `.venv/bin/python pipeline/trips.py 2025-11 2026-10 --delete-zip` | `data/trips/month=YYYYMM/trips.parquet` (~160 MB/month) |
+| Hourly weather | `.venv/bin/python pipeline/weather.py 2025-11-01 2026-10-31` | `data/weather/hourly.parquet` |
+| Station profiles | `.venv/bin/python pipeline/station_profiles.py` | `outputs/stations.json`, `outputs/station_profiles.json` |
+| Exploration | `.venv/bin/python analysis/01_trip_patterns.py` | figures in `analysis/figures/` |
+
+`data/` and `raw/` are git-ignored and can always be rebuilt. `outputs/` is small and committed: it is what the web app will load.
+
+Trip data station ids (e.g. `6257.03`) match `short_name` in GBFS `station_information`, not its UUID `station_id`.
 
 ## Snapshot data
 
 - **Source:** the public Citi Bike [GBFS](https://gbfs.citibikenyc.com/gbfs/2.3/gbfs.json) feed (`station_status`, `station_information`).
-- **Collector:** [`collector/snapshot.py`](collector/snapshot.py) uses only the Python standard library.
-- **Schedule:** [`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml) runs every 10 minutes (best effort) and can also be started by hand from the Actions tab.
-- **Storage:** assets on a monthly GitHub Release (`snapshots-YYYY-MM`), so the data stays out of git history.
-  - `station_status_YYYY-MM-DDTHH.csv.gz`: one row per station per snapshot, bucketed by UTC hour
-  - `station_information_YYYY-MM-DD.json.gz`: raw station metadata (name, lat/lon, capacity), saved once per UTC day
+- **Collector:** a Cloudflare Worker in [`collector/`](collector/src/index.js) that runs every 5 minutes on a cron trigger.
+- **Storage:** the Cloudflare R2 bucket `citibike-snapshots`:
+  - `station_status/date=YYYY-MM-DD/HHMMSS.csv`: one row per station per snapshot (UTC)
+  - `station_information/date=YYYY-MM-DD.json`: raw station metadata (name, lat/lon, capacity), saved once per UTC day
 
-### Columns (`station_status_*.csv.gz`)
+The CSVs are uncompressed because the free Workers plan allows 10 ms of CPU per run, and gzip alone takes about 5 ms. That works out to about 1.5 GB a month, so R2's free 10 GB lasts about 6 months before old days need compacting.
+
+### Columns (`station_status/*.csv`)
 
 | column | meaning |
 |---|---|
 | `snapshot_ts` | feed `last_updated`, epoch seconds UTC |
-| `station_id` | GBFS station id (join to `station_information`) |
+| `station_id` | GBFS station UUID (join to `station_information` for `short_name`) |
 | `num_bikes_available` | rentable bikes, **including** e-bikes |
 | `num_ebikes_available` | rentable e-bikes |
 | `num_bikes_disabled` | broken or locked bikes at the dock |
@@ -31,17 +53,29 @@ Analyzing Citi Bike usage patterns to help riders find a bike, or an open dock, 
 
 Times are in UTC. Convert to `America/New_York` for analysis.
 
-### Download the data
+### Pull snapshots for analysis
+
+Copy `.env.example` to `.env` and fill in a read-only R2 API token, then:
 
 ```bash
-gh release download snapshots-2026-12 --dir data/ --pattern 'station_status_*'
+.venv/bin/python pipeline/snapshots.py
 ```
 
-### Run the collector locally
+This writes one Parquet file per day to `data/snapshots/`, plus `data/snapshots/stations.parquet` with each station's `short_name`, the ID the trip data uses.
+
+It finishes with a coverage report for each day. A gap over 9 minutes means a collector run was missed, for example because it went over the free plan's 10 ms CPU limit (runs measured 6–9 ms when it launched).
+
+### Work on the collector
 
 ```bash
-python3 collector/snapshot.py --out data/
+cd collector
+npm install
+npm run dev      # local run with simulated R2; trigger with: curl "http://localhost:8787/__scheduled"
+npm run deploy   # publish to Cloudflare
+npm run logs     # stream live logs from the deployed Worker
 ```
+
+The first 9 snapshots (Dec 1–5, 2026) came from an earlier GitHub Actions collector. They're on the [`snapshots-2026-12`](https://github.com/mmeadows115/citibike-insights/releases/tag/snapshots-2026-12) release.
 
 ## Data license
 
