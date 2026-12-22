@@ -3,95 +3,114 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>dock odds: will there be a bike when you get there?</title>
-  <meta name="description" content="Live Citi Bike availability in New York, plus the odds a bike or open dock is still there by the time you arrive.">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#5b54e8">
+  <script>
+    // Browsers only share a location with https pages.
+    if (location.protocol === "http:" && location.hostname === "mattmeadows.online") location.protocol = "https:";
+  </script>
+  <title>Citi Bike availability forecast</title>
+  <meta name="description" content="An open research project that estimates whether a Citi Bike station will still have the bikes, e-bikes or docks you need when you arrive.">
+  <meta name="color-scheme" content="light">
   <link rel="canonical" href="https://mattmeadows.online/citibike-insights/">
-  <link rel="icon" type="image/png" href="favicon.png">
-  <link rel="preload" href="fonts/CallingCode-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/leaflet/leaflet.js" defer></script>
   <script src="app.js" type="module"></script>
 </head>
 <body>
-  <a class="skip" href="#results">skip to results</a>
-
-  <header class="menubar">
-    <h1>dock odds</h1>
-    <p class="tagline">Will there still be one when you get there?</p>
-    <a class="home" href="https://mattmeadows.online/">by matt meadows</a>
+  <header>
+    <h1>Citi Bike availability forecast</h1>
+    <p>Estimates the chance that a station will still have the bikes, e-bikes or docks you need when you arrive. An open research project built on public data: <a href="#method">method</a>, <a href="https://github.com/mmeadows115/citibike-insights">code and data</a>.</p>
   </header>
 
   <main>
-    <section class="win controls" aria-labelledby="t-find">
-      <header class="win-bar"><h2 id="t-find">find</h2></header>
-      <div class="win-body">
-        <fieldset class="seg">
-          <legend class="sr">What do you need?</legend>
-          <label><input type="radio" name="mode" value="bike" checked><span>I need a bike</span></label>
-          <label><input type="radio" name="mode" value="dock"><span>I need a dock</span></label>
-        </fieldset>
-
-        <div class="place">
-          <label for="place" id="place-label">Starting near</label>
-          <div class="row">
+    <div class="columns">
+      <div>
+        <form id="form">
+          <fieldset>
+            <legend>I need</legend>
+            <select id="needed" aria-label="How many">
+              <option>1</option><option>2</option><option>3</option>
+              <option>4</option><option>5</option><option>6</option>
+            </select>
+            <label><input type="radio" name="mode" value="bike" checked> <span id="word-bike">bike</span></label>
+            <label><input type="radio" name="mode" value="ebike"> <span id="word-ebike">e-bike</span></label>
+            <label><input type="radio" name="mode" value="dock"> <span id="word-dock">open dock</span></label>
+          </fieldset>
+          <p>
+            <label for="place">Near</label>
             <input id="place" list="places" placeholder="Station or street" autocomplete="off">
-            <button type="button" id="locate">Near me</button>
-          </div>
-          <datalist id="places"></datalist>
-          <p class="hint" id="place-hint">Or tap the map to drop a pin.</p>
-        </div>
+            <button type="button" id="locate">Use my location</button>
+            <datalist id="places"></datalist>
+            <small id="place-hint">Or click the map.</small>
+          </p>
+          <p id="eta-row" hidden>
+            <label for="eta">Arriving in</label>
+            <select id="eta">
+              <option value="5">5 minutes</option>
+              <option value="10" selected>10 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="20">20 minutes</option>
+            </select>
+          </p>
+        </form>
 
-        <fieldset class="seg small" id="eta" hidden>
-          <legend>Arriving in</legend>
-          <label><input type="radio" name="eta" value="5"><span>5 min</span></label>
-          <label><input type="radio" name="eta" value="10" checked><span>10 min</span></label>
-          <label><input type="radio" name="eta" value="15"><span>15 min</span></label>
-          <label><input type="radio" name="eta" value="20"><span>20 min</span></label>
-        </fieldset>
+        <p id="status" role="status">Loading live counts…</p>
+        <table id="results" hidden>
+          <thead><tr>
+            <th scope="col">Station</th><th scope="col">Walk</th>
+            <th scope="col" id="col-now">Bikes now</th><th scope="col">Chance</th>
+          </tr></thead>
+          <tbody id="list"></tbody>
+        </table>
+        <p><small>Counts refresh every 60 seconds. <span id="age"></span></small></p>
       </div>
+
+      <div>
+        <div id="map" role="region" aria-label="Map of stations"></div>
+        <p class="legend"><small>
+          Chance of enough: <span><i class="good"></i> 90% or more</span>
+          <span><i class="risky"></i> 50–89%</span>
+          <span><i class="unlikely"></i> under 50%</span>
+        </small></p>
+      </div>
+    </div>
+
+    <section id="detail" hidden>
+      <h2 id="d-name"></h2>
+      <p id="d-summary"></p>
+      <figure>
+        <figcaption><small id="d-caption"></small></figcaption>
+        <div id="chart"></div>
+      </figure>
+      <details><summary>Show as a table</summary><div id="d-table"></div></details>
     </section>
 
-    <section class="win map-win" aria-label="Map of stations">
-      <div id="map"></div>
-      <ul class="legend">
-        <li><i class="k good"></i><span>good bet (90%+)</span></li>
-        <li><i class="k risky"></i><span>risky (50–89%)</span></li>
-        <li><i class="k unlikely"></i><span>unlikely (under 50%)</span></li>
+    <section id="method">
+      <h2>Method</h2>
+      <p>Each percentage combines how many bikes, e-bikes or docks a station has now with how quickly it usually gains and loses them at this hour, taken from <span id="m-trips">a year of trips</span>. The result is then adjusted to match what happened in station snapshots recorded every five minutes.</p>
+      <p>Stations showing the same count can be very different bets. In the first test, in December 2026, a station's only bike was still there 10 minutes later 94% of the time at quiet stations and 77% at busy ones. In the latest test, on days the model had not seen, its error (log loss) was <span id="m-gain">lower</span> than going by the count alone, depending on group size and time ahead.</p>
+      <p>Weekdays and weekends have separate patterns. Holidays that ride like weekends, such as Christmas and Labor Day, use the weekend one; Veterans Day and Columbus Day look like ordinary workdays, so they don't.</p>
+      <p>Stations are listed by walking time, plus up to 15 minutes for the chance of arriving to too few.</p>
+
+      <h2>How current it is</h2>
+      <ul>
+        <li><b>Counts:</b> refreshed every 60 seconds while this page is open and visible. Citi Bike publishes new counts about once a minute, so what you see is usually one to three minutes old.</li>
+        <li><b>Percentages:</b> recalculated at every refresh. The age of the count is added to your travel time, so they become more cautious if the feed stalls.</li>
+        <li><b>Calibration:</b> refitted weekly from the latest five weeks of snapshots, and replaced only if the new fit passes its test. <span id="m-fit"></span></li>
+        <li><b>Station patterns:</b> rebuilt when Citi Bike publishes a new month of trips, from the latest 12 months.</li>
       </ul>
-    </section>
 
-    <section class="win results" id="results" aria-labelledby="t-results" style="--title: var(--teal); --title-ink: #1d1b3a">
-      <header class="win-bar"><h2 id="t-results">best options</h2></header>
-      <div class="win-body">
-        <p class="status" id="status" role="status">Loading live stations…</p>
-        <ol id="list"></ol>
-      </div>
-    </section>
+      <h2>Limits</h2>
+      <ul>
+        <li>Snapshots only go back to December 16, 2026, so early versions rest on little data. Later ones can still lag behind a sudden change in season.</li>
+        <li>It does not know about weather, events, or the crews who move bikes between stations.</li>
+        <li>For groups of three or more at very busy stations, it runs optimistic.</li>
+        <li>It does not know how charged an e-bike is.</li>
+      </ul>
 
-    <section class="win detail" id="detail" aria-labelledby="t-detail" style="--title: var(--sun); --title-ink: #1d1b3a" hidden>
-      <header class="win-bar"><h2 id="t-detail">typical day</h2></header>
-      <div class="win-body">
-        <h3 id="d-name"></h3>
-        <p id="d-summary"></p>
-        <figure>
-          <figcaption id="d-caption"></figcaption>
-          <div class="chart" id="chart"></div>
-        </figure>
-        <details><summary>Show as a table</summary><div class="table-wrap" id="d-table"></div></details>
-      </div>
-    </section>
-
-    <section class="win about" aria-labelledby="t-about" style="--title: var(--tomato); --title-ink: #1d1b3a">
-      <header class="win-bar"><h2 id="t-about">how it works</h2></header>
-      <div class="win-body">
-        <p>The counts are live from Citi Bike's public feed. The percentages are a forecast: they combine what a station has right now with how quickly it usually gains and loses bikes at this hour, based on a year of trips (45.7 million rides).</p>
-        <p>Two stations can both show one bike and be very different bets. In testing, that last bike was still there 10 minutes later 94% of the time at quiet stations and 77% at busy ones.</p>
-        <p>The list is sorted by walking time, with extra minutes added for the chance you arrive and have to move on. The forecast doesn't know about today's weather, events, or the vans that move bikes around. It was tuned on a few December days, so expect it to be less sure-footed in summer.</p>
-        <p class="fine">Data provided by Lyft Bikes and Scooters, LLC, under the <a href="https://ride.citibikenyc.com/data-sharing-policy">Citi Bike data license</a>. This is an independent project, not affiliated with Citi Bike or Lyft. Your location is only used inside your browser; the map images come from OpenStreetMap. <a href="https://github.com/mmeadows115/citibike-insights">Source code</a></p>
-      </div>
+      <h2>Data and license</h2>
+      <p>Data provided by Lyft Bikes and Scooters, LLC, under the <a href="https://ride.citibikenyc.com/data-sharing-policy">Citi Bike data license</a>. This project is independent and not affiliated with Citi Bike or Lyft. Map from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Your location is used only inside your browser.</p>
     </section>
   </main>
 </body>

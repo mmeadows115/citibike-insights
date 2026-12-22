@@ -6,19 +6,44 @@ Analyzing Citi Bike usage patterns to help riders find a bike, or an open dock, 
 
 1. **Collecting station snapshots.** A Cloudflare Worker records live availability for every station every 5 minutes (see below).
 2. **Exploring trip history.** Pipeline and first analysis below.
-3. **The app** (first version): https://mattmeadows.online/citibike-insights/
+3. **The app:** https://mattmeadows.online/citibike-insights/
 
 ## The app
 
-`app/` is a static page with no build step. It reads live counts from Citi Bike's public feed in the browser and forecasts the odds that a bike or dock is still there when you arrive.
+`app/` is a static page with no build step. It reads live counts from Citi Bike's public feed in the browser and estimates the chance that a station will still have the 1 to 6 bikes, e-bikes or docks you need when you arrive.
 
 ```bash
 python3 -m http.server 8124 --directory app   # then open http://localhost:8124
 ```
 
-The forecast (`app/model.js`) treats departures and arrivals as random at the station's usual rate for that hour, then calibrates against snapshots. On days held out of training, it cut error (log loss) by about 10% for bikes and 13–16% for docks compared with using the live count alone. It was fitted on Dec 16–19, 2026 and scored on Dec 20–21, so refit it as the season changes by rerunning the last three pipeline steps below.
+**Forecast.** `app/model.js` treats departures and arrivals as random at the station's usual rate for that hour, then calibrates against snapshots, separately for each group size. In the first test (fitted on Dec 16–19, 2026, scored on Dec 20–21) it cut error (log loss) by about 9–12% for bikes, 9–13% for e-bikes and 12–18% for docks compared with using the count alone. The page shows the figures for the latest fit.
 
-Pushing changes in `app/` to `main` deploys it through `.github/workflows/pages.yml`.
+- **E-bikes** use the station's rates times the e-bike share of its rides. Separate hourly e-bike rates predicted no better.
+- **Holidays** that ride like weekends use weekend rates. `pipeline/day_types.py` has the list, which comes from comparing each holiday's trips with both patterns. Veterans Day and Columbus Day looked like ordinary workdays.
+
+**What refreshes, and when**
+
+| what | how often |
+|---|---|
+| Bike and dock counts | every 60 seconds while the page is open and visible (the feed itself updates about once a minute, so counts on screen are usually 1–3 minutes old) |
+| Percentages | recalculated with every refresh; the age of the count is added to the travel time |
+| Snapshots for research | every 5 minutes, by the Cloudflare Worker |
+| Calibration | every Monday, by the refit job below |
+| Station patterns | by the same job, when Citi Bike publishes a new month of trips |
+
+The age of the count barely matters in normal use: in the backtest, treating a 5-minute-old count as current changed the error by about 1% or less. Including it keeps the percentages honest when the feed stalls.
+
+**Deploying.** Pushing changes in `app/` to `main` deploys it through `.github/workflows/pages.yml`.
+
+**Automatic refit.** `.github/workflows/refit.yml` runs every Monday and can be started by hand:
+
+1. Gets the latest five weeks of snapshots from R2.
+2. If there is a new month of trips, rebuilds the station patterns from the latest 12 months (about 7 GB of downloads).
+3. Refits the forecast on the earlier days and tests it on the latest ones, up to 7.
+4. Saves the new fit only if it beats the count alone and is no more than 2% worse than the current one. Otherwise the job fails and the app keeps the fit it has.
+5. Commits the new numbers as `github-actions[bot]` and deploys. Run `git pull` before your next push.
+
+It needs a read-only R2 API token in three repository secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
 
 ## Setup
 

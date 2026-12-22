@@ -1,5 +1,5 @@
 /**
- * Odds that a station still has a bike (or dock) when you get there.
+ * Chance that a station still has enough bikes, e-bikes or docks when you get there.
  *
  * Same method as analysis/02_availability_backtest.py: bikes leave and arrive
  * at random at the station's usual rates for this hour, then the result is
@@ -7,8 +7,8 @@
  * No page code in here, so it can be run and checked on its own.
  */
 
-const TERMS = 40;
-const HORIZONS = [5, 10, 15, 20]; // minutes the model was fitted for
+const TERMS = 100; // enough for 30+ minutes at the busiest station
+const HORIZONS = [5, 10, 15, 20, 25, 30]; // minutes the model was fitted for
 
 function poisson(lambda) {
   const pmf = new Float64Array(TERMS);
@@ -17,42 +17,51 @@ function poisson(lambda) {
   return pmf;
 }
 
-/** P(at least one left) when `out` are expected to go and `inn` to come back. */
-export function rawChance(n, out, inn) {
-  const gone = poisson(out);
-  const back = poisson(inn);
+/** P(taken - returned <= spare), where spare = there now - needed (negative if short). */
+export function rawChance(spare, out, inn) {
+  const taken = poisson(out);
+  const returned = poisson(inn);
   const atLeast = new Float64Array(TERMS + 1); // P(returned >= j)
-  for (let j = TERMS - 1; j >= 0; j--) atLeast[j] = atLeast[j + 1] + back[j];
+  for (let j = TERMS - 1; j >= 0; j--) atLeast[j] = atLeast[j + 1] + returned[j];
   let p = 0;
   for (let k = 0; k < TERMS; k++) {
-    p += gone[k] * atLeast[Math.min(Math.max(k - n + 1, 0), TERMS)];
+    p += taken[k] * atLeast[Math.min(Math.max(k - spare, 0), TERMS)];
   }
   return Math.min(Math.max(p, 1e-4), 1 - 1e-4);
 }
 
-function calibrated(n, outPerHour, inPerHour, minutes, fit) {
+function calibrated(spare, outPerHour, inPerHour, minutes, fit) {
   const t = (minutes / 60) * fit.scale;
-  const p = rawChance(n, outPerHour * t, inPerHour * t);
-  const [offset, slope] = n === 0 ? fit.zero : fit.some;
+  const p = rawChance(spare, outPerHour * t, inPerHour * t);
+  const [offset, slope] = spare < 0 ? fit.short : fit.enough;
   return 1 / (1 + Math.exp(-(offset + slope * Math.log(p / (1 - p)))));
 }
 
 /**
- * @param fits     model.bike or model.dock from app.json
- * @param n        bikes (or open docks) there now
+ * @param fits     model.bike, model.ebike or model.dock from app.json
+ * @param now      bikes, e-bikes or open docks at the last count
+ * @param needed   how many you need, 1 to 6
  * @param outRate  how many usually go per hour (departures for bikes, arrivals for docks)
  * @param inRate   how many usually come back per hour
- * @param minutes  how long until you arrive
+ * @param minutes  from the last count until you arrive: the count's age plus your travel time
  */
-export function chance(fits, n, outRate, inRate, minutes) {
-  if (minutes < 1) return n > 0 ? 1 : 0;
-  const m = Math.min(Math.max(minutes, HORIZONS[0]), HORIZONS.at(-1));
-  const hi = HORIZONS.find((h) => h >= m);
-  const lo = HORIZONS.findLast((h) => h <= m);
-  // Below 5 minutes keep the 5-minute calibration but use the real time.
-  const at = (h) => calibrated(n, outRate, inRate, Math.min(minutes, h), fits[h]);
-  if (lo === hi) return at(hi);
-  const w = (m - lo) / (hi - lo);
+export function chance(fits, now, needed, outRate, inRate, minutes) {
+  // Each group size has its own calibration, which can differ by a point or so.
+  // Needing more can never be likelier, so cap at the odds for smaller groups.
+  let p = 1;
+  for (let g = 1; g <= needed; g++) p = Math.min(p, forGroup(fits[g], now - g, outRate, inRate, minutes));
+  return p;
+}
+
+function forGroup(fit, spare, outRate, inRate, minutes) {
+  const first = HORIZONS[0], last = HORIZONS.at(-1);
+  // Outside the fitted range, use the real time with the nearest calibration.
+  const at = (h, m = h) => calibrated(spare, outRate, inRate, m, fit[h]);
+  if (minutes <= first) return at(first, minutes);
+  if (minutes >= last) return at(last, minutes);
+  const hi = HORIZONS.find((h) => h >= minutes);
+  const lo = hi - 5;
+  const w = (minutes - lo) / 5;
   return at(lo) * (1 - w) + at(hi) * w;
 }
 
@@ -64,12 +73,20 @@ export function walkMinutes(a, b) {
   return (Math.hypot(x, y) * 6371000 * 1.25) / 80;
 }
 
-/** Hour of day and weekday/weekend in New York, wherever the visitor's clock is set. */
-export function newYorkTime(date = new Date()) {
+/**
+ * Hour of day in New York, wherever the visitor's clock is set, and whether today
+ * rides like a weekend: Saturday, Sunday, or one of `holidays` ("YYYY-MM-DD").
+ */
+export function newYorkTime(holidays, date = new Date()) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23", weekday: "short",
+      year: "numeric", month: "2-digit", day: "2-digit",
     }).formatToParts(date).map((p) => [p.type, p.value]),
   );
-  return { hour: Number(parts.hour), weekend: ["Sat", "Sun"].includes(parts.weekday) };
+  const today = `${parts.year}-${parts.month}-${parts.day}`;
+  return {
+    hour: Number(parts.hour),
+    weekend: ["Sat", "Sun"].includes(parts.weekday) || holidays.includes(today),
+  };
 }
