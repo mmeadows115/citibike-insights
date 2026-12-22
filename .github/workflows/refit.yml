@@ -1,0 +1,77 @@
+name: Refit forecast
+
+# Every Monday: refit the forecast on the latest snapshots, test it on days it
+# has not seen, and publish it if it passes. When Citi Bike has published a new
+# month of trips, the station patterns are rebuilt first.
+#
+# Needs three repository secrets holding a read-only R2 API token:
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#
+# If a step fails, nothing after it runs, the live app keeps the forecast it has,
+# and GitHub emails the owner.
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays, 09:17 UTC (early morning in New York)
+  workflow_dispatch:
+
+permissions:
+  contents: write # commit the new numbers
+  actions: write # start the deploy
+
+concurrency:
+  group: refit
+
+jobs:
+  refit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Get snapshots
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python pipeline/snapshots.py --days 36
+
+      # About 7 GB of downloads, once a month. If it fails, the weekly refit still
+      # goes ahead with the patterns it has, and the last step reports the failure.
+      - name: Rebuild station patterns if there is a new month of trips
+        id: trips
+        continue-on-error: true
+        run: |
+          python pipeline/trips.py --latest-year --delete-zip
+          if [ -d data/trips ]; then python pipeline/station_profiles.py; fi
+
+      - name: Refit and test
+        run: python analysis/02_availability_backtest.py
+
+      - name: Pack data for the app
+        run: python pipeline/app_data.py
+
+      - name: Commit and deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add outputs app/data/app.json
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refit forecast ($(date -u +%F))"
+          git pull --rebase
+          git push
+          # A push made by a workflow doesn't start other workflows, so start the deploy.
+          gh workflow run pages.yml
+
+      - name: Report a failed station pattern rebuild
+        if: steps.trips.outcome == 'failure'
+        run: |
+          echo "::error::Station patterns were not rebuilt. See the trips step above."
+          exit 1
