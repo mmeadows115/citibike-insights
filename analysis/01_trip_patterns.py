@@ -106,17 +106,22 @@ save(fig, "01_daily_rides.png")
 
 # %%
 hourly = con.execute("""
-    WITH days AS (
-        SELECT CASE WHEN dayofweek(d) IN (0, 6) THEN 'weekend' ELSE 'weekday' END AS day_type,
-               count(*) AS n_days
-        FROM (SELECT DISTINCT started_at::DATE AS d FROM trips) GROUP BY 1
+    WITH typed AS (
+        SELECT started_at::DATE AS d, hour(started_at) AS h,
+               CASE WHEN dayofweek(started_at) IN (0, 6) THEN 'weekend' ELSE 'weekday' END AS day_type
+        FROM trips
+    ), days AS (
+        SELECT day_type, count(DISTINCT d) AS n_days FROM typed GROUP BY 1
     )
-    SELECT CASE WHEN dayofweek(started_at) IN (0, 6) THEN 'weekend' ELSE 'weekday' END AS day_type,
-           hour(started_at) AS h, count(*) / any_value(n_days) AS rides_per_day
-    FROM trips JOIN days ON day_type = days.day_type
+    SELECT day_type, h, count(*) / any_value(n_days) AS rides_per_day
+    FROM typed JOIN days USING (day_type)
     GROUP BY ALL ORDER BY day_type, h
 """).df()
 pivot = hourly.pivot(index="h", columns="day_type", values="rides_per_day")
+# The hours must add back up to every ride; this catches double counting.
+n_days = con.execute("""SELECT count(DISTINCT started_at::DATE) FILTER (dayofweek(started_at) NOT IN (0, 6)),
+                               count(DISTINCT started_at::DATE) FILTER (dayofweek(started_at) IN (0, 6)) FROM trips""").fetchone()
+assert abs(pivot.weekday.sum() * n_days[0] + pivot.weekend.sum() * n_days[1] - overview.trips) < 1
 for t in pivot:
     peak = pivot[t].idxmax()
     print(f"{t}: peak {peak:02d}:00 with {pivot[t].max():,.0f} rides/hour")
@@ -124,8 +129,6 @@ for t in pivot:
 fig, ax = plt.subplots(figsize=(10, 3.6))
 for t, color in (("weekday", BLUE), ("weekend", ORANGE)):
     ax.plot(pivot.index, pivot[t], color=color, label=t.capitalize())
-    ax.annotate(t.capitalize(), (23, pivot[t].iloc[-1]), xytext=(6, 0),
-                textcoords="offset points", va="center", color=INK, fontsize=9)
 ax.set_title("Rides started per hour, average day")
 ax.set_xticks(range(0, 24, 3), [f"{h:02d}:00" for h in range(0, 24, 3)])
 ax.yaxis.set_major_formatter(lambda v, _: f"{v / 1000:.0f}k")
