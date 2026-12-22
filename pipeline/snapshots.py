@@ -13,7 +13,8 @@ This script writes:
     data/snapshots/stations.parquet                          latest station list,
         including short_name, the id the trip data uses
 
-Finished days are synced once. Today (UTC) is refreshed on every run.
+Finished days are synced once. Today (UTC), and any day that was still in
+progress at the last sync, is refreshed.
 
 Credentials come from environment variables or a .env file at the repo root
 (see .env.example). Use an R2 API token with read-only access.
@@ -95,8 +96,13 @@ def main() -> int:
 
     for day in sorted(days):
         out = OUT_DIR / f"date={day}" / "station_status.parquet"
+        # Skip a finished day only if every snapshot made it in. A day synced while
+        # it was still in progress is incomplete and has to be rebuilt.
         if out.exists() and day < today:
-            continue
+            have = con.execute(
+                f"SELECT count(DISTINCT snapshot_ts) FROM '{out}'").fetchone()[0]
+            if have >= len(days[day]):
+                continue
         out.parent.mkdir(parents=True, exist_ok=True)
         partial = out.with_suffix(".parquet.partial")
         con.execute(f"""
