@@ -65,6 +65,7 @@ python3 -m venv .venv
 | Snapshots | `.venv/bin/python pipeline/snapshots.py` | `data/snapshots/` |
 | Fit and test the forecast | `.venv/bin/python analysis/02_availability_backtest.py` | `outputs/availability_model.json` |
 | Pack data for the app | `.venv/bin/python pipeline/app_data.py` | `app/data/app.json` |
+| Map and figure for the website | `.venv/bin/python analysis/03_site_figures.py ../personal-website/projects.html` | rewrites the two SVGs in that page |
 
 `data/` and `raw/` are git-ignored and can always be rebuilt. `outputs/` is small and committed; `pipeline/app_data.py` packs it into the one file the app loads.
 
