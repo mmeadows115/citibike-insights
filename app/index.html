@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dock odds: will there be a bike when you get there?</title>
+  <meta name="description" content="Live Citi Bike availability in New York, plus the odds a bike or open dock is still there by the time you arrive.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#5b54e8">
+  <link rel="canonical" href="https://mattmeadows.online/citibike-insights/">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="preload" href="fonts/CallingCode-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/leaflet/leaflet.js" defer></script>
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#results">skip to results</a>
+
+  <header class="menubar">
+    <h1>dock odds</h1>
+    <p class="tagline">Will there still be one when you get there?</p>
+    <a class="home" href="https://mattmeadows.online/">by matt meadows</a>
+  </header>
+
+  <main>
+    <section class="win controls" aria-labelledby="t-find">
+      <header class="win-bar"><h2 id="t-find">find</h2></header>
+      <div class="win-body">
+        <fieldset class="seg">
+          <legend class="sr">What do you need?</legend>
+          <label><input type="radio" name="mode" value="bike" checked><span>I need a bike</span></label>
+          <label><input type="radio" name="mode" value="dock"><span>I need a dock</span></label>
+        </fieldset>
+
+        <div class="place">
+          <label for="place" id="place-label">Starting near</label>
+          <div class="row">
+            <input id="place" list="places" placeholder="Station or street" autocomplete="off">
+            <button type="button" id="locate">Near me</button>
+          </div>
+          <datalist id="places"></datalist>
+          <p class="hint" id="place-hint">Or tap the map to drop a pin.</p>
+        </div>
+
+        <fieldset class="seg small" id="eta" hidden>
+          <legend>Arriving in</legend>
+          <label><input type="radio" name="eta" value="5"><span>5 min</span></label>
+          <label><input type="radio" name="eta" value="10" checked><span>10 min</span></label>
+          <label><input type="radio" name="eta" value="15"><span>15 min</span></label>
+          <label><input type="radio" name="eta" value="20"><span>20 min</span></label>
+        </fieldset>
+      </div>
+    </section>
+
+    <section class="win map-win" aria-label="Map of stations">
+      <div id="map"></div>
+      <ul class="legend">
+        <li><i class="k good"></i><span>good bet (90%+)</span></li>
+        <li><i class="k risky"></i><span>risky (50–89%)</span></li>
+        <li><i class="k unlikely"></i><span>unlikely (under 50%)</span></li>
+      </ul>
+    </section>
+
+    <section class="win results" id="results" aria-labelledby="t-results" style="--title: var(--teal); --title-ink: #1d1b3a">
+      <header class="win-bar"><h2 id="t-results">best options</h2></header>
+      <div class="win-body">
+        <p class="status" id="status" role="status">Loading live stations…</p>
+        <ol id="list"></ol>
+      </div>
+    </section>
+
+    <section class="win detail" id="detail" aria-labelledby="t-detail" style="--title: var(--sun); --title-ink: #1d1b3a" hidden>
+      <header class="win-bar"><h2 id="t-detail">typical day</h2></header>
+      <div class="win-body">
+        <h3 id="d-name"></h3>
+        <p id="d-summary"></p>
+        <figure>
+          <figcaption id="d-caption"></figcaption>
+          <div class="chart" id="chart"></div>
+        </figure>
+        <details><summary>Show as a table</summary><div class="table-wrap" id="d-table"></div></details>
+      </div>
+    </section>
+
+    <section class="win about" aria-labelledby="t-about" style="--title: var(--tomato); --title-ink: #1d1b3a">
+      <header class="win-bar"><h2 id="t-about">how it works</h2></header>
+      <div class="win-body">
+        <p>The counts are live from Citi Bike's public feed. The percentages are a forecast: they combine what a station has right now with how quickly it usually gains and loses bikes at this hour, based on a year of trips (45.7 million rides).</p>
+        <p>Two stations can both show one bike and be very different bets. In testing, that last bike was still there 10 minutes later 94% of the time at quiet stations and 77% at busy ones.</p>
+        <p>The list is sorted by walking time, with extra minutes added for the chance you arrive and have to move on. The forecast doesn't know about today's weather, events, or the vans that move bikes around. It was tuned on a few December days, so expect it to be less sure-footed in summer.</p>
+        <p class="fine">Data provided by Lyft Bikes and Scooters, LLC, under the <a href="https://ride.citibikenyc.com/data-sharing-policy">Citi Bike data license</a>. This is an independent project, not affiliated with Citi Bike or Lyft. Your location is only used inside your browser; the map images come from OpenStreetMap. <a href="https://github.com/mmeadows115/citibike-insights">Source code</a></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
