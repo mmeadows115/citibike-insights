@@ -3,6 +3,8 @@
 
     python pipeline/trips.py 2025-11 2026-10     # a range of months
     python pipeline/trips.py 2026-09             # one month
+    python pipeline/trips.py --latest-year       # the latest 12 published months, but
+                                                 # only if the station profiles lack one
 
 For each month:
   1. download  https://s3.amazonaws.com/tripdata/YYYYMM-citibike-tripdata.zip
@@ -18,11 +20,14 @@ GBFS station_information feed, not its UUID `station_id`.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -57,6 +62,22 @@ def months_between(start: str, end: str) -> list[str]:
         out.append(f"{y:04d}{m:02d}")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return out
+
+
+def latest_published() -> str:
+    """The newest month Citi Bike has published, as YYYY-MM."""
+    y, m = date.today().year, date.today().month
+    for _ in range(4):
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+        req = urllib.request.Request(URL.format(ym=f"{y:04d}{m:02d}"), method="HEAD",
+                                     headers={"User-Agent": "citibike-insights"})
+        try:
+            urllib.request.urlopen(req, timeout=60).close()
+            return f"{y:04d}-{m:02d}"
+        except urllib.error.HTTPError as err:
+            if err.code not in (403, 404):  # anything else is a real problem
+                raise
+    sys.exit("No trip file found for the last 4 months. Has Citi Bike moved them?")
 
 
 def download(ym: str) -> Path:
@@ -106,11 +127,25 @@ def convert(ym: str, zip_path: Path) -> Path:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("start", help="first month, YYYY-MM")
+    p.add_argument("start", nargs="?", help="first month, YYYY-MM")
     p.add_argument("end", nargs="?", help="last month, YYYY-MM (default: same as start)")
+    p.add_argument("--latest-year", action="store_true",
+                   help="the latest 12 published months, unless the station profiles have them")
     p.add_argument("--delete-zip", action="store_true", help="remove each zip after converting")
     p.add_argument("--force", action="store_true", help="rebuild Parquet even if it exists")
     args = p.parse_args()
+
+    if args.latest_year:
+        args.end = latest_published()
+        y, m = map(int, args.end.split("-"))
+        args.start = f"{y:04d}-01" if m == 12 else f"{y - 1:04d}-{m + 1:02d}"
+        profiles = ROOT / "outputs" / "station_profiles.json"
+        if profiles.exists() and json.loads(profiles.read_text())["meta"]["period"][1][:7] >= args.end:
+            print(f"Station profiles already include {args.end}, the latest month published.")
+            return 0
+        print(f"New month published: {args.end}. Getting {args.start} to {args.end}.")
+    elif not args.start:
+        p.error("give a start month, or --latest-year")
 
     for ym in months_between(args.start, args.end or args.start):
         out = OUT_DIR / f"month={ym}" / "trips.parquet"

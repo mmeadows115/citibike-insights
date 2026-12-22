@@ -15,7 +15,9 @@ outputs/stations.json
 
 outputs/station_profiles.json
     For each station and day type (weekday / weekend), 24 hourly averages of
-    departures and arrivals per day.
+    departures and arrivals per day, plus ebike_share, the share of the station's
+    rides that were on e-bikes. (Hourly e-bike rates predicted no better.)
+    Holidays that ride like weekends count as weekends (see day_types.py).
 
 Caveat: trips only show *successful* rentals and returns. An empty station
 records zero departures however many people wanted a bike, and rebalancing
@@ -31,6 +33,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
+
+from day_types import is_weekend_sql
 
 ROOT = Path(__file__).resolve().parent.parent
 TRIPS = ROOT / "data" / "trips" / "*" / "trips.parquet"
@@ -56,11 +60,13 @@ def live_stations() -> list[dict]:
 
 def main() -> int:
     con = duckdb.connect()
-    # Analysis window = the whole months that were loaded. Monthly files also
+    # Analysis window = the latest 12 whole months that were loaded, so every
+    # season counts once. Monthly files also
     # hold a few rides that started late on the previous month's last day;
     # keeping them would add a near-empty day and skew per-day averages.
     lo, hi = con.execute(f"""
-        SELECT strptime(min(month)::VARCHAR, '%Y%m'),
+        SELECT greatest(strptime(min(month)::VARCHAR, '%Y%m'),
+                        strptime(max(month)::VARCHAR, '%Y%m') - INTERVAL 11 MONTH),
                strptime(max(month)::VARCHAR, '%Y%m') + INTERVAL 1 MONTH
         FROM read_parquet('{TRIPS}', hive_partitioning = true)
     """).fetchone()
@@ -72,16 +78,16 @@ def main() -> int:
     """)
     con.execute(f"""
         CREATE TEMP TABLE events AS
-        SELECT start_station_id AS station_id, started_at AS ts, 1 AS dep, 0 AS arr
+        SELECT start_station_id AS station_id, started_at AS ts, 1 AS dep, 0 AS arr,
+               (rideable_type = 'electric_bike')::INT AS ebike
         FROM trips WHERE start_station_id IS NOT NULL
         UNION ALL
-        SELECT end_station_id, ended_at, 0, 1
+        SELECT end_station_id, ended_at, 0, 1, (rideable_type = 'electric_bike')::INT
         FROM trips WHERE end_station_id IS NOT NULL AND ended_at < '{hi}'
     """)
-    # dayofweek: Sunday = 0, Saturday = 6. Holidays count as weekdays for now.
-    con.execute("""
+    con.execute(f"""
         CREATE TEMP TABLE events_typed AS
-        SELECT *, CASE WHEN dayofweek(ts) IN (0, 6) THEN 'weekend' ELSE 'weekday' END AS day_type,
+        SELECT *, CASE WHEN {is_weekend_sql('ts')} THEN 'weekend' ELSE 'weekday' END AS day_type,
                hour(ts) AS h
         FROM events
     """)
@@ -93,7 +99,7 @@ def main() -> int:
 
     # Hourly averages per station and day type
     rows = con.execute("""
-        SELECT station_id, day_type, h, sum(dep) AS dep, sum(arr) AS arr
+        SELECT station_id, day_type, h, sum(dep), sum(arr)
         FROM events_typed GROUP BY ALL
     """).fetchall()
     profiles: dict[str, dict] = {}
@@ -103,6 +109,14 @@ def main() -> int:
         })
         p[day_type]["dep"][h] = round(dep / day_counts[day_type], 2)
         p[day_type]["arr"][h] = round(arr / day_counts[day_type], 2)
+
+    # Stations with only a few rides lean towards the citywide share.
+    for sid, share in con.execute("""
+        WITH city AS (SELECT avg(ebike) AS share FROM events)
+        SELECT station_id, (sum(ebike) + 20 * any_value(city.share)) / (count(*) + 20)
+        FROM events, city GROUP BY 1
+    """).fetchall():
+        profiles[sid]["ebike_share"] = round(share, 3)
 
     # Station metadata: live feed first, trip data for stations no longer listed
     live = {s["id"]: s for s in live_stations()}
@@ -124,8 +138,8 @@ def main() -> int:
             "lat": round(meta["lat"], 6),
             "lng": round(meta["lng"], 6),
             "active": sid in live,
-            "dep_per_day": round(sum(sum(p[t]["dep"]) * day_counts[t] for t in p) / n_days, 1),
-            "arr_per_day": round(sum(sum(p[t]["arr"]) * day_counts[t] for t in p) / n_days, 1),
+            "dep_per_day": round(sum(sum(p[t]["dep"]) * day_counts[t] for t in day_counts) / n_days, 1),
+            "arr_per_day": round(sum(sum(p[t]["arr"]) * day_counts[t] for t in day_counts) / n_days, 1),
             "am_net": round(sum(wd["arr"][h] - wd["dep"][h] for h in range(7, 10)), 1),
             "pm_net": round(sum(wd["arr"][h] - wd["dep"][h] for h in range(16, 19)), 1),
         })

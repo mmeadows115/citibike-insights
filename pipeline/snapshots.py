@@ -2,6 +2,7 @@
 """Pull station snapshots from Cloudflare R2 into local Parquet for analysis.
 
     python pipeline/snapshots.py                 # sync every day not yet synced
+    python pipeline/snapshots.py --days 35       # only the latest 35 days
     python pipeline/snapshots.py --source DIR    # read a local copy instead of R2
 
 The collector Worker (collector/) writes one CSV per snapshot to R2:
@@ -24,7 +25,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -66,6 +67,7 @@ def connect_r2(con: duckdb.DuckDBPyConnection) -> str:
     if missing:
         sys.exit(f"Missing {', '.join(missing)}. Copy .env.example to .env and fill it in.")
     con.execute("INSTALL httpfs; LOAD httpfs;")
+    con.execute("SET threads = 16")  # thousands of small files: mostly waiting on the network
     con.execute(f"""
         CREATE SECRET r2 (
             TYPE r2,
@@ -80,6 +82,7 @@ def connect_r2(con: duckdb.DuckDBPyConnection) -> str:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--source", help="local folder laid out like the bucket (skips R2)")
+    p.add_argument("--days", type=int, help="only sync this many of the latest days")
     args = p.parse_args()
 
     con = duckdb.connect()
@@ -91,8 +94,12 @@ def main() -> int:
     for f in files:
         day = f.split("date=")[1][:10]
         days.setdefault(day, []).append(f)
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now = datetime.now(timezone.utc)
+    today = now.strftime("%Y-%m-%d")
     print(f"{len(files):,} snapshots across {len(days)} day(s) in {base}")
+    if args.days:
+        oldest = (now - timedelta(days=args.days)).strftime("%Y-%m-%d")
+        days = {d: f for d, f in days.items() if d >= oldest}
 
     for day in sorted(days):
         out = OUT_DIR / f"date={day}" / "station_status.parquet"

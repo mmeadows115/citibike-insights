@@ -10,16 +10,21 @@ Writes  app/data/app.json
 
 Rates are stored as whole numbers of rides per 10 hours, 96 per station:
 24 weekday departures, 24 weekday arrivals, 24 weekend departures, 24 weekend
-arrivals. The live feed supplies the bike and dock counts in the browser.
+arrivals. ebike_pct is the percentage of the station's rides on e-bikes.
+holidays lists the weekdays that use weekend rates. The live feed supplies the
+bike, e-bike and dock counts in the browser.
 """
 from __future__ import annotations
 
 import gzip
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import duckdb
+
+from day_types import weekend_like_holidays
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "app" / "data" / "app.json"
@@ -36,18 +41,20 @@ def main() -> int:
     stations, without_history = [], 0
     for uuid, sid, name, lat, lng, capacity in listed:
         p = source["profiles"].get(sid)
-        rates = None
+        rates = ebike_pct = None
         if p:
             rates = [round(v * 10) for t in ("weekday", "weekend")
                      for k in ("dep", "arr") for v in p[t][k]]
+            ebike_pct = round(p["ebike_share"] * 100)
         else:
             without_history += 1
-        stations.append([uuid, name, lat, lng, capacity, rates])
+        stations.append([uuid, name, lat, lng, capacity, rates, ebike_pct])
 
     payload = {
         "trips_period": source["meta"]["period"],
         "model": model,
-        "fields": ["id", "name", "lat", "lng", "capacity", "rates_x10"],
+        "holidays": [str(d) for d in weekend_like_holidays(date.today().year, date.today().year + 3)],
+        "fields": ["id", "name", "lat", "lng", "capacity", "rates_x10", "ebike_pct"],
         "stations": stations,
     }
     text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
