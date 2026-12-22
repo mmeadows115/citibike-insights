@@ -219,6 +219,17 @@ def main():
     for kind, (key, _, _) in KINDS.items():
         cuts = [1 - x["loss"][2] / x["loss"][0] for m in HORIZONS for x in runs[kind, m].values()]
         model["gain"][key] = [round(min(cuts), 3), round(max(cuts), 3)]
+    # Forecast against what happened, in steps of 10 points, for the page's accuracy
+    # graph: 10 minutes ahead, unseen days, all group sizes together.
+    model["check"] = {"minutes": 10}
+    for kind, (key, _, _) in KINDS.items():
+        parts = [x["test"] for x in runs[kind, 10].values()]
+        p, hits, tries = (np.concatenate([x[j] for x in parts]) for j in (0, 2, 3))
+        step = np.minimum((p * 10).astype(int), 9)
+        model["check"][key] = [
+            [round(float((p[b] * tries[b]).sum() / tries[b].sum()), 3),
+             round(float(hits[b].sum() / tries[b].sum()), 3), int(tries[b].sum())]
+            if tries[b := step == d].sum() >= 200 else None for d in range(10)]
         model[key] = {str(g): {str(m): runs[kind, m][g]["fit"] for m in HORIZONS} for g in GROUPS}
 
     print("\nLog loss on unseen days, count only > calibrated (lower is better)")
