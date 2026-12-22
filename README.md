@@ -16,10 +16,12 @@ Analyzing Citi Bike usage patterns to help riders find a bike, or an open dock, 
 python3 -m http.server 8124 --directory app   # then open http://localhost:8124
 ```
 
-**Forecast.** `app/model.js` treats departures and arrivals as random at the station's usual rate for that hour, then calibrates against snapshots, separately for each group size. In the first test (fitted on Dec 16–19, 2026, scored on Dec 20–21) it cut error (log loss) by about 9–12% for bikes, 9–13% for e-bikes and 12–18% for docks compared with using the count alone. The page shows the figures for the latest fit.
+**Forecast.** `app/model.js` treats departures and arrivals as random at the station's usual rate for that hour, then calibrates against snapshots, separately for each group size. In the first test (fitted on Dec 16–19, 2026, scored on Dec 20–21) it cut error (log loss) by about 9–12% for bikes, 9–13% for e-bikes and 12–18% for docks compared with using the count alone. The page shows the figures for the latest fit, with a graph of forecast chances against what happened.
 
 - **E-bikes** use the station's rates times the e-bike share of its rides. Separate hourly e-bike rates predicted no better.
 - **Holidays** that ride like weekends use weekend rates. `pipeline/day_types.py` has the list, which comes from comparing each holiday's trips with both patterns. Veterans Day and Columbus Day looked like ordinary workdays.
+
+Stations are listed by walking time, plus up to 15 minutes for the chance of arriving to too few.
 
 **What refreshes, and when**
 

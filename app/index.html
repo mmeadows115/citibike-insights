@@ -20,7 +20,7 @@
 <body>
   <header>
     <h1>Citi Bike availability forecast</h1>
-    <p>Estimates the chance that a station will still have the bikes, e-bikes or docks you need when you arrive. An open research project built on public data: <a href="#method">method</a>, <a href="https://github.com/mmeadows115/citibike-insights">code and data</a>.</p>
+    <p>Estimates the chance that a station will still have the bikes, e-bikes or docks you need when you arrive. An open research project built on public data: <a href="#accuracy">accuracy</a>, <a href="https://github.com/mmeadows115/citibike-insights">code and data</a>.</p>
   </header>
 
   <main>
@@ -78,39 +78,47 @@
 
     <section id="detail" hidden>
       <h2 id="d-name"></h2>
-      <p id="d-summary"></p>
       <figure>
-        <figcaption><small id="d-caption"></small></figcaption>
+        <figcaption id="d-caption"></figcaption>
         <div id="chart"></div>
       </figure>
-      <details><summary>Show as a table</summary><div id="d-table"></div></details>
+      <details><summary>Table</summary><div id="d-table"></div></details>
     </section>
 
-    <section id="method">
-      <h2>Method</h2>
-      <p>Each percentage combines how many bikes, e-bikes or docks a station has now with how quickly it usually gains and loses them at this hour, taken from <span id="m-trips">a year of trips</span>. The result is then adjusted to match what happened in station snapshots recorded every five minutes.</p>
-      <p>Stations showing the same count can be very different bets. In the first test, in December 2026, a station's only bike was still there 10 minutes later 94% of the time at quiet stations and 77% at busy ones. In the latest test, on days the model had not seen, its error (log loss) was <span id="m-gain">lower</span> than going by the count alone, depending on group size and time ahead.</p>
-      <p>Weekdays and weekends have separate patterns. Holidays that ride like weekends, such as Christmas and Labor Day, use the weekend one; Veterans Day and Columbus Day look like ordinary workdays, so they don't.</p>
-      <p>Stations are listed by walking time, plus up to 15 minutes for the chance of arriving to too few.</p>
+    <section id="accuracy">
+      <h2>Accuracy</h2>
+      <figure>
+        <figcaption>Forecast (across) vs. how often it came true (up). Dashed: perfect. <span id="a-when"></span></figcaption>
+        <div id="a-charts"></div>
+      </figure>
+      <details><summary>Table</summary><div id="a-table"></div></details>
+      <table class="facts">
+        <thead><tr><th scope="col">Error vs. count alone</th><th scope="col">Change</th></tr></thead>
+        <tbody id="a-gain"></tbody>
+      </table>
+    </section>
 
-      <h2>How current it is</h2>
+    <section>
+      <h2>Updates</h2>
+      <table class="facts">
+        <thead><tr><th scope="col">What</th><th scope="col">How often</th><th scope="col">Now using</th></tr></thead>
+        <tbody>
+          <tr><td>Counts and chances</td><td>60 seconds</td><td id="u-count"></td></tr>
+          <tr><td>Calibration</td><td>Weekly</td><td id="u-fit"></td></tr>
+          <tr><td>Station patterns</td><td>Monthly</td><td id="u-trips"></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Notes</h2>
       <ul>
-        <li><b>Counts:</b> refreshed every 60 seconds while this page is open and visible. Citi Bike publishes new counts about once a minute, so what you see is usually one to three minutes old.</li>
-        <li><b>Percentages:</b> recalculated at every refresh. The age of the count is added to your travel time, so they become more cautious if the feed stalls.</li>
-        <li><b>Calibration:</b> refitted weekly from the latest five weeks of snapshots, and replaced only if the new fit passes its test. <span id="m-fit"></span></li>
-        <li><b>Station patterns:</b> rebuilt when Citi Bike publishes a new month of trips, from the latest 12 months.</li>
+        <li>Chance = the count now + the station's usual traffic at this hour.</li>
+        <li>Not included: weather, events, crews moving bikes, e-bike charge.</li>
+        <li>Too optimistic for groups of 3 or more at very busy stations.</li>
+        <li>Your location stays in your browser.</li>
       </ul>
-
-      <h2>Limits</h2>
-      <ul>
-        <li>Snapshots only go back to December 16, 2026, so early versions rest on little data. Later ones can still lag behind a sudden change in season.</li>
-        <li>It does not know about weather, events, or the crews who move bikes between stations.</li>
-        <li>For groups of three or more at very busy stations, it runs optimistic.</li>
-        <li>It does not know how charged an e-bike is.</li>
-      </ul>
-
-      <h2>Data and license</h2>
-      <p>Data provided by Lyft Bikes and Scooters, LLC, under the <a href="https://ride.citibikenyc.com/data-sharing-policy">Citi Bike data license</a>. This project is independent and not affiliated with Citi Bike or Lyft. Map from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Your location is used only inside your browser.</p>
+      <p><small>Data: Lyft Bikes and Scooters, LLC (<a href="https://ride.citibikenyc.com/data-sharing-policy">license</a>). Map: <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Not affiliated with Citi Bike or Lyft.</small></p>
     </section>
   </main>
 </body>

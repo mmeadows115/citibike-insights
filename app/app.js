@@ -162,6 +162,7 @@ function showAge() {
   const time = new Date(state.updated).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   $("age").textContent = `This count is from ${time}, ${ago} ago.` +
     (state.failed ? " The last refresh failed; trying again within a minute." : "");
+  $("u-count").textContent = `Count from ${time}`;
 }
 
 function select(s, fromList) {
@@ -220,10 +221,6 @@ function drawStations(scored) {
 
 // ---------------------------------------------------------------- station detail
 
-const perHour = (v, word, one, many) => {
-  const n = Math.round(v);
-  return n ? `about ${plural(n, word)} ${n === 1 ? one : many}` : `hardly any ${word}s ${many}`;
-};
 const HOUR = (h) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
 
 function drawDetail(now) {
@@ -231,7 +228,7 @@ function drawDetail(now) {
   $("detail").hidden = !s;
   if (!s) return;
   const day = now.weekend ? "weekend day or holiday" : "weekday";
-  const ebikes = state.mode === "ebike", word = ebikes ? "e-bike" : "bike";
+  const ebikes = state.mode === "ebike";
   const leave = [], arrive = [];
   for (let h = 0; h < 24; h++) {
     const r = rates(s, { hour: h, weekend: now.weekend }, ebikes);
@@ -239,13 +236,8 @@ function drawDetail(now) {
     arrive.push(r.arrive);
   }
   $("d-name").textContent = s.name;
-  $("d-summary").textContent = s.rates
-    ? `Around ${HOUR(now.hour)} on a typical ${day}, ${perHour(leave[now.hour], word, "leaves", "leave")} ` +
-      `and ${perHour(arrive[now.hour], word, "arrives", "arrive")} per hour.`
-    : "This station is too new to have trip history, so its forecast uses the citywide average.";
-  $("d-caption").textContent = ebikes
-    ? `E-bikes per hour, average ${day} (all rides × the station's e-bike share)`
-    : `Bikes per hour, average ${day}`;
+  $("d-caption").textContent = `${ebikes ? "E-bikes" : "Bikes"} per hour, average ${day}` +
+    (s.rates ? "" : " (new station: citywide average)");
   drawChart(leave, arrive, now.hour);
 
   const rows = leave.map((v, h) => el("tr", {},
@@ -286,6 +278,10 @@ function drawChart(leave, arrive, hourNow) {
     `<small class="readout" style="display:block"></small>`;
   const svg = box.querySelector(".plot"), hover = box.querySelector(".hover");
   const readout = box.querySelector(".readout");
+  const read = (h, note = "") => {
+    readout.textContent = `${HOUR(h)}${note}: ${leave[h].toFixed(1)} leaving, ${arrive[h].toFixed(1)} arriving`;
+  };
+  read(hourNow, " (now)");
   svg.addEventListener("pointermove", (e) => {
     const r = svg.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * W;
@@ -295,9 +291,9 @@ function drawChart(leave, arrive, hourNow) {
     line.setAttribute("x1", x(h)); line.setAttribute("x2", x(h));
     hover.querySelector(".c-leave").setAttribute("transform", `translate(${x(h)} ${y(leave[h])})`);
     hover.querySelector(".c-arrive").setAttribute("transform", `translate(${x(h)} ${y(arrive[h])})`);
-    readout.textContent = `${HOUR(h)}: ${leave[h].toFixed(1)} leaving, ${arrive[h].toFixed(1)} arriving`;
+    read(h);
   });
-  svg.addEventListener("pointerleave", () => { hover.setAttribute("visibility", "hidden"); readout.textContent = ""; });
+  svg.addEventListener("pointerleave", () => { hover.setAttribute("visibility", "hidden"); read(hourNow, " (now)"); });
 }
 
 // ---------------------------------------------------------------- controls
@@ -373,16 +369,47 @@ async function refresh() {
   else $("status").textContent = "Couldn't reach Citi Bike's live feed. Trying again within a minute.";
 }
 
-/** Dates come from the data file, so this text can't fall behind the model. */
+/** Accuracy and dates come from the data file, so they change with every refit. */
 function describeData({ trips_period: [from, to], model: m }) {
-  const day = (iso, shift = 0) => new Date(Date.parse(`${iso}T12:00Z`) + shift * 86_400_000)
-    .toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-  $("m-trips").textContent = `Citi Bike trips from ${day(from)} to ${day(to)}`;
-  $("m-fit").textContent = `Currently fitted on snapshots from ${day(m.trained_from)} to ` +
-    `${day(m.trained_before, -1)}, and tested on the days after that, up to ${day(m.tested_to)}.`;
-  const cut = (key) => m.gain[key].map((v) => Math.round(v * 100)).join("–") + "%";
-  $("m-gain").textContent = `${cut("bike")} lower for bikes, ${cut("ebike")} lower for e-bikes and ` +
-    `${cut("dock")} lower for docks`;
+  const day = (iso, options, shift = 0) => new Date(Date.parse(`${iso}T12:00Z`) + shift * 86_400_000)
+    .toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+  const full = { month: "short", day: "numeric", year: "numeric" }, month = { month: "short", year: "numeric" };
+  $("a-when").textContent = `${m.check.minutes} minutes ahead, on unseen days: ` +
+    `${day(m.trained_before, full)} to ${day(m.tested_to, full)}.`;
+  $("u-fit").textContent = `Snapshots, ${day(m.trained_from, full)} to ${day(m.trained_before, full, -1)}`;
+  $("u-trips").textContent = `Trips, ${day(from, month)} to ${day(to, month)}`;
+
+  const kinds = [["bike", "Bikes"], ["ebike", "E-bikes"], ["dock", "Docks"]];
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  $("a-charts").innerHTML = kinds.map(([key, name]) => accuracyChart(name, m.check[key].filter(Boolean), pct)).join("");
+  $("a-gain").replaceChildren(...kinds.map(([key, name]) => el("tr", {},
+    el("td", { textContent: name }),
+    el("td", { textContent: m.gain[key].map((v) => Math.round(v * 100)).join("–") + "% lower" }))));
+  $("a-table").replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, ...["Forecast", ...kinds.map(([, name]) => name)].map((t) =>
+      el("th", { scope: "col", textContent: t })))),
+    el("tbody", {}, ...Array.from({ length: 10 }, (_, i) => el("tr", {},
+      el("th", { scope: "row", textContent: `${i * 10}–${i * 10 + 10}%` }),
+      ...kinds.map(([key]) => el("td", { textContent: m.check[key][i] ? pct(m.check[key][i][1]) : "–" })))))));
+}
+
+function accuracyChart(name, points, pct) {
+  const S = 180, left = 34, right = 8, top = 24, bottom = 22;
+  const x = (v) => (left + v * (S - left - right)).toFixed(1);
+  const y = (v) => (S - bottom - v * (S - top - bottom)).toFixed(1);
+  let g = `<text x="${left}" y="12" font-weight="600">${name}</text>`;
+  for (const v of [0, 0.5, 1]) {
+    g += `<text x="${left - 5}" y="${+y(v) + 4}" text-anchor="end">${pct(v)}</text>` +
+         `<text x="${x(v)}" y="${S - 6}" text-anchor="${v === 1 ? "end" : "middle"}">${pct(v)}</text>`;
+  }
+  g += `<line class="axis" x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(0)}"/>` +
+       `<line class="axis" x1="${x(0)}" y1="${y(0)}" x2="${x(0)}" y2="${y(1)}"/>` +
+       `<line class="perfect" x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}"/>`;
+  for (const [said, was] of points) {
+    g += `<circle cx="${x(said)}" cy="${y(was)}" r="4" fill="currentColor"/>` +
+         `<circle class="hit" cx="${x(said)}" cy="${y(was)}" r="9"><title>Forecast ${pct(said)}, came true ${pct(was)}</title></circle>`;
+  }
+  return `<svg viewBox="0 0 ${S} ${S}" role="img" aria-label="${name}: forecast against what happened. The table below has the numbers.">${g}</svg>`;
 }
 
 try {
